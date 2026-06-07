@@ -5,6 +5,7 @@ import numpy as np
 import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
+from plotly.subplots import make_subplots
 
 from db_config import get_db_session
 from strategy_compare import StrategyBacktester, StrategySpec, prepare_strategy_specs
@@ -142,6 +143,121 @@ def build_custom_strategy(buy_rules, buy_match_count, sell_rules, sell_match_cou
     )
 
 
+def render_trade_candlestick(df, trades, stock_code, stock_name, strategy_name):
+    if df.empty or trades.empty:
+        return
+
+    chart_df = df.copy()
+    chart_df["date"] = pd.to_datetime(chart_df["date"])
+    chart_df = chart_df.dropna(subset=["open_price", "high_price", "low_price", "close_price"])
+    if chart_df.empty:
+        st.info("此區間沒有足夠的 K 線資料可繪製。")
+        return
+
+    trades_df = trades.copy()
+    trades_df["買入日期"] = pd.to_datetime(trades_df["買入日期"])
+    trades_df["賣出日期"] = pd.to_datetime(trades_df["賣出日期"])
+
+    volume_colors = np.where(
+        chart_df["close_price"] >= chart_df["open_price"],
+        "#16a34a",
+        "#dc2626",
+    )
+
+    fig = make_subplots(
+        rows=2,
+        cols=1,
+        shared_xaxes=True,
+        vertical_spacing=0.04,
+        row_heights=[0.72, 0.28],
+    )
+    fig.add_trace(
+        go.Candlestick(
+            x=chart_df["date"],
+            open=chart_df["open_price"],
+            high=chart_df["high_price"],
+            low=chart_df["low_price"],
+            close=chart_df["close_price"],
+            name="K線",
+            increasing_line_color="#16a34a",
+            decreasing_line_color="#dc2626",
+            increasing_fillcolor="#16a34a",
+            decreasing_fillcolor="#dc2626",
+        ),
+        row=1,
+        col=1,
+    )
+
+    if "ma_20" in chart_df.columns and chart_df["ma_20"].notna().any():
+        fig.add_trace(
+            go.Scatter(
+                x=chart_df["date"],
+                y=chart_df["ma_20"],
+                mode="lines",
+                name="MA20",
+                line=dict(color="#2563eb", width=1.6),
+            ),
+            row=1,
+            col=1,
+        )
+
+    fig.add_trace(
+        go.Scatter(
+            x=trades_df["買入日期"],
+            y=trades_df["買入價"],
+            mode="markers",
+            name="Buy",
+            marker=dict(symbol="triangle-up", size=13, color="#ef4444", line=dict(width=1, color="#991b1b")),
+            text=trades_df["買入原因"],
+            hovertemplate="買入日期=%{x|%Y-%m-%d}<br>買入價=%{y:.2f}<br>%{text}<extra></extra>",
+        ),
+        row=1,
+        col=1,
+    )
+    fig.add_trace(
+        go.Scatter(
+            x=trades_df["賣出日期"],
+            y=trades_df["賣出價"],
+            mode="markers",
+            name="Sell",
+            marker=dict(symbol="triangle-down", size=13, color="#16a34a", line=dict(width=1, color="#14532d")),
+            text=trades_df["賣出原因"],
+            hovertemplate="賣出日期=%{x|%Y-%m-%d}<br>賣出價=%{y:.2f}<br>%{text}<extra></extra>",
+        ),
+        row=1,
+        col=1,
+    )
+
+    fig.add_trace(
+        go.Bar(
+            x=chart_df["date"],
+            y=chart_df["volume"],
+            name="Volume",
+            marker_color=volume_colors,
+            opacity=0.75,
+        ),
+        row=2,
+        col=1,
+    )
+    fig.update_layout(
+        title=dict(
+            text=f"{stock_code} {stock_name} {strategy_name} 進出場 K 線圖",
+            y=0.98,
+            x=0.0,
+            xanchor="left",
+            yanchor="top",
+        ),
+        height=620,
+        margin=dict(l=0, r=0, t=90, b=0),
+        hovermode="x unified",
+        legend=dict(orientation="h", yanchor="top", y=1.06, xanchor="left", x=0),
+    )
+    fig.update_xaxes(rangeslider_visible=False, row=1, col=1)
+    fig.update_yaxes(title_text="Price", row=1, col=1)
+    fig.update_yaxes(title_text="Volume", row=2, col=1)
+    st.plotly_chart(fig, width="stretch")
+
+
 @st.cache_data(ttl=300)
 def load_portfolio_positions():
     with get_db_session()() as session:
@@ -220,6 +336,8 @@ def make_advice(df, stock_code, label, holding_row=None, report_time="08:30 盤�
 
     buy_reasons = _matched_buy_rules(latest, ["葛蘭碧買點", "外資週淨買超", "BB 下緣反彈", "MACD 黃金交叉", "KDJ 黃金交叉"])
     sell_reasons = _matched_sell_rules(latest, ["葛蘭碧賣點", "外資週淨賣超", "BB 觸及上緣", "MACD 死亡交叉", "KDJ 死亡交叉"])
+    active_reasons = sell_reasons if holding_row is not None and sell_reasons else buy_reasons
+    confidence_score = min(5, max(1, len(active_reasons))) if active_reasons else 1
 
     if holding_row is not None and sell_reasons:
         action = "賣出/減碼觀察"
@@ -241,6 +359,7 @@ def make_advice(df, stock_code, label, holding_row=None, report_time="08:30 盤�
     return {
         "股票": label,
         "建議": action,
+        "信心分數": f"{confidence_score}/5",
         "原因": reason,
         "補充": f"{price_label} {latest['close_price']:.2f}（資料日 {pd.to_datetime(latest['date']).date()}）{pnl_text}",
     }
@@ -557,8 +676,12 @@ def render_strategy_research():
         summary_df.style.format({
             "期末資產": "{:,.0f}",
             "總報酬率(%)": "{:.2f}",
+            "年化報酬率(%)": "{:.2f}",
+            "年化波動率(%)": "{:.2f}",
+            "Sharpe Ratio": "{:.2f}",
             "最大回撤(%)": "{:.2f}",
             "勝率(%)": "{:.1f}",
+            "平均持有天數": "{:.1f}",
         }),
         width="stretch",
         hide_index=True,
@@ -593,6 +716,7 @@ def render_strategy_research():
             trades.style.format({
                 "買入價": "{:.2f}",
                 "賣出價": "{:.2f}",
+                "持有天數": "{:.0f}",
                 "股數": "{:,}",
                 "報酬率(%)": "{:.2f}",
                 "損益": "{:,.0f}",
@@ -600,3 +724,5 @@ def render_strategy_research():
             width="stretch",
             hide_index=True,
         )
+        st.markdown("### 進出場 K 線圖")
+        render_trade_candlestick(df_bt, trades, stock_code, stock_name, strategy_name)

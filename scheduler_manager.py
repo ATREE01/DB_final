@@ -9,6 +9,9 @@ from models import DailyPrice, Stock
 from stock_list_manager import StockListManager
 from price_fetcher import PriceFetcher
 
+INSTITUTIONAL_HISTORY_START_DATE = "2016-01-01"
+
+
 class SchedulerManager:
     def __init__(self):
         # 取得統一的資料庫連線
@@ -35,8 +38,18 @@ class SchedulerManager:
         self.price_fetcher.update_prices(target_stocks, start_date, end_date)
         print("✅ 【全量資料更新】任務完成！")
 
+    @staticmethod
+    def _month_ranges(start_date, end_date):
+        current = start_date.replace(day=1)
+        while current <= end_date:
+            next_month = (current.replace(day=28) + timedelta(days=4)).replace(day=1)
+            month_start = max(current, start_date)
+            month_end = min(next_month - timedelta(days=1), end_date)
+            yield month_start, month_end
+            current = next_month
+
     def run_institutional_update(self):
-        """補齊資料庫內所有股票的三大法人資料，前端回測只讀 DB。"""
+        """補齊 2016 年至今的三大法人資料，前端回測只讀 DB。"""
         print(f"\n[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] 🏦 開始補齊【三大法人資料】...")
 
         with self.SessionLocal() as session:
@@ -52,20 +65,31 @@ class SchedulerManager:
             ).group_by(DailyPrice.stock_code).all()
             ranges = {stock_code: (start_date, end_date) for stock_code, start_date, end_date in range_rows}
 
-        for stock_code in stock_codes:
-            date_range = ranges.get(stock_code)
-            if not date_range:
-                print(f"略過 {stock_code}: 尚無價格資料")
-                continue
+        history_start = datetime.strptime(INSTITUTIONAL_HISTORY_START_DATE, "%Y-%m-%d").date()
+        today = datetime.now().date()
+        missing_price_codes = [stock_code for stock_code in stock_codes if stock_code not in ranges]
+        for stock_code in missing_price_codes:
+            print(f"略過 {stock_code}: 尚無價格資料")
 
-            start_date, end_date = date_range
-            print(f"補齊 {stock_code} 法人資料: {start_date} ~ {end_date}")
-            count = self.institutional_fetcher.fetch_and_save(
-                stock_code,
-                start_date.strftime("%Y-%m-%d"),
-                end_date.strftime("%Y-%m-%d"),
+        total_count = 0
+        for month_start, month_end in self._month_ranges(history_start, today):
+            active_codes = [
+                stock_code
+                for stock_code, (price_start, price_end) in ranges.items()
+                if price_start <= month_end and price_end >= month_start
+            ]
+            count = self.institutional_fetcher.fetch_and_save_many(
+                active_codes,
+                month_start.strftime("%Y-%m-%d"),
+                month_end.strftime("%Y-%m-%d"),
             )
-            print(f"✅ {stock_code} 新增 {count} 筆法人資料")
+            total_count += count
+            print(
+                f"✅ 三大法人爬蟲 {month_start.strftime('%Y-%m')} 成功 "
+                f"({month_start} ~ {month_end})，股票 {len(active_codes)} 檔，新增 {count} 筆"
+            )
+
+        print(f"✅ 三大法人資料補齊完成，本次新增 {total_count} 筆")
 
         print("✅ 【三大法人資料】補齊完成！")
 
