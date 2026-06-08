@@ -55,8 +55,8 @@ def render_diagnostic(df_signals, stock_code):
 
     # === 畫出壓力線與支撐線 ===
     if 'resistance' in df_plot.columns and 'support' in df_plot.columns:
-        fig.add_trace(go.Scatter(x=df_plot['date'], y=df_plot['resistance'], line=dict(color='red', width=1.5, dash='dash'), name='壓力線(20日高)'), row=1, col=1)
-        fig.add_trace(go.Scatter(x=df_plot['date'], y=df_plot['support'], line=dict(color='green', width=1.5, dash='dash'), name='支撐線(20日低)'), row=1, col=1)
+        fig.add_trace(go.Scatter(x=df_plot['date'], y=df_plot['resistance'], line=dict(color='red', width=1.5, dash='dash'), name='壓力線(20日高)', visible='legendonly'), row=1, col=1)
+        fig.add_trace(go.Scatter(x=df_plot['date'], y=df_plot['support'], line=dict(color='green', width=1.5, dash='dash'), name='支撐線(20日低)', visible='legendonly'), row=1, col=1)
 
     # 繪製副圖
     if sub_indicator == "成交量":
