@@ -104,6 +104,7 @@ class StrategyBacktester:
             "買入價": buy_price,
             "賣出日期": sell_row["date"],
             "賣出價": sell_price,
+            "持有天數": (pd.to_datetime(sell_row["date"]) - pd.to_datetime(buy_row["date"])).days,
             "股數": shares,
             "報酬率(%)": (sell_price - buy_price) / buy_price * 100,
             "損益": final_equity - self.initial_capital,
@@ -171,6 +172,7 @@ class StrategyBacktester:
             "買入價": buy_price,
             "賣出日期": sell_row["date"],
             "賣出價": sell_price,
+            "持有天數": (pd.to_datetime(sell_row["date"]) - pd.to_datetime(open_position["buy_date"])).days,
             "股數": shares,
             "報酬率(%)": (sell_price - buy_price) / buy_price * 100,
             "損益": (sell_price - buy_price) * shares,
@@ -181,23 +183,51 @@ class StrategyBacktester:
     def _summary(self, name, final_equity, curve_df, trades_df):
         total_return = (final_equity - self.initial_capital) / self.initial_capital * 100
         max_drawdown = 0.0
+        annual_return = 0.0
+        annual_volatility = 0.0
+        sharpe_ratio = 0.0
         if not curve_df.empty:
+            curve = curve_df.copy()
+            curve["date"] = pd.to_datetime(curve["date"])
             cummax = curve_df["equity"].cummax()
             drawdown = (curve_df["equity"] - cummax) / cummax
             max_drawdown = float(drawdown.min() * 100)
+            if len(curve) >= 2:
+                days = max((curve["date"].iloc[-1] - curve["date"].iloc[0]).days, 1)
+                annual_return = ((final_equity / self.initial_capital) ** (365 / days) - 1) * 100
+                daily_returns = curve["equity"].pct_change().dropna()
+                if not daily_returns.empty:
+                    annual_volatility = float(daily_returns.std() * (252 ** 0.5) * 100)
+                    if annual_volatility > 0:
+                        sharpe_ratio = float((annual_return / 100) / (annual_volatility / 100))
 
         trade_count = len(trades_df)
         win_rate = 0.0
+        profit_factor = 0.0
+        avg_holding_days = 0.0
         if trade_count > 0 and "損益" in trades_df:
             win_rate = float((trades_df["損益"] > 0).mean() * 100)
+            gross_profit = float(trades_df.loc[trades_df["損益"] > 0, "損益"].sum())
+            gross_loss = abs(float(trades_df.loc[trades_df["損益"] < 0, "損益"].sum()))
+            if gross_loss > 0:
+                profit_factor = gross_profit / gross_loss
+            elif gross_profit > 0:
+                profit_factor = float("inf")
+            if "持有天數" in trades_df:
+                avg_holding_days = float(trades_df["持有天數"].mean())
 
         return {
             "策略": name,
             "期末資產": round(final_equity, 0),
             "總報酬率(%)": round(total_return, 2),
+            "年化報酬率(%)": round(annual_return, 2),
+            "年化波動率(%)": round(annual_volatility, 2),
+            "Sharpe Ratio": round(sharpe_ratio, 2),
             "最大回撤(%)": round(max_drawdown, 2),
             "交易次數": trade_count,
             "勝率(%)": round(win_rate, 1),
+            "Profit Factor": round(profit_factor, 2) if profit_factor != float("inf") else "∞",
+            "平均持有天數": round(avg_holding_days, 1),
         }
 
     def _empty_summary(self, name):
@@ -205,9 +235,14 @@ class StrategyBacktester:
             "策略": name,
             "期末資產": self.initial_capital,
             "總報酬率(%)": 0.0,
+            "年化報酬率(%)": 0.0,
+            "年化波動率(%)": 0.0,
+            "Sharpe Ratio": 0.0,
             "最大回撤(%)": 0.0,
             "交易次數": 0,
             "勝率(%)": 0.0,
+            "Profit Factor": 0.0,
+            "平均持有天數": 0.0,
         }
 
     @staticmethod
