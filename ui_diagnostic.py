@@ -35,7 +35,17 @@ def render_diagnostic(df_signals, stock_code):
     )
 
     # 繪製主圖 K線與均線
-    fig.add_trace(go.Candlestick(x=df_plot['date'], open=df_plot['open_price'], high=df_plot['high_price'], low=df_plot['low_price'], close=df_plot['close_price'], name='K線'), row=1, col=1)
+    fig.add_trace(
+        go.Candlestick(
+            x=df_plot['date'], open=df_plot['open_price'], high=df_plot['high_price'], low=df_plot['low_price'], close=df_plot['close_price'], name='K線',
+            # 上漲設定
+            increasing=dict(line=dict(color='red'), fillcolor='red'),
+            # 下跌設定
+            decreasing=dict(line=dict(color='green'), fillcolor='green')
+        ), 
+        row=1, 
+        col=1
+    )
     fig.add_trace(go.Scatter(x=df_plot['date'], y=df_plot['ma_5'], line=dict(color='#E377C2', width=1), name='MA5(周線)'), row=1, col=1)
     fig.add_trace(go.Scatter(x=df_plot['date'], y=df_plot['ma_10'], line=dict(color='#17BECF', width=1), name='MA10(雙周)'), row=1, col=1)
     fig.add_trace(go.Scatter(x=df_plot['date'], y=df_plot['ma_20'], line=dict(color='#FF7F0E', width=1.5), name='MA20(月線)'), row=1, col=1)
