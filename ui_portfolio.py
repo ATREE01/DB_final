@@ -115,14 +115,36 @@ def render_portfolio():
     
     with col_add:
         st.markdown("#### 📝 新增交易")
-        with st.form("add_transaction_form"):
-            t_date = st.date_input("交易日期")
+        
+        # 💡 將「日期」與「股票標的」移到表單外，這樣變更時才能觸發即時 SQL 查詢
+        t_date = st.date_input("1. 選擇交易日期")
+        t_stock_full = st.selectbox("2. 選擇股票標的", stock_options, index=default_stock_idx)
+        t_stock = t_stock_full.split(" ")[0] 
+        
+        # === 🔍 自動抓取 SQL 該日收盤價 ===
+        default_price = 0.0
+        with get_db_session()() as session:
+            # 查詢 DailyPrice 資料庫中，該標的於該日期的收盤價
+            price_record = session.query(DailyPrice).filter_by(
+                stock_code=t_stock,
+                date=t_date
+            ).first()
+            
+            if price_record:
+                default_price = float(price_record.close_price)
+                # 提示使用者目前成功抓取到收盤價
+                #st.caption(f"💡 已自動偵測到 {t_date} 的收盤價：**${default_price:,.2f}**")
+            else:
+                st.caption(f"⚠️ 提示：SQL 資料庫中找不到 {t_date} 的收盤價紀錄，請手動輸入。")
+
+        # 表單內部只留下需要確認送出的欄位
+        with st.form("add_transaction_form_submit"):
             t_type = st.selectbox("交易類別", ["買入", "賣出"])
-            t_stock_full = st.selectbox("股票標的", stock_options, index=default_stock_idx)
             
             c1, c2 = st.columns(2)
             with c1:
-                t_price = st.number_input("成交單價", min_value=0.0, format="%.2f")
+                # 💡 將自動抓到的 default_price 填入 value
+                t_price = st.number_input("成交單價", min_value=0.0, format="%.2f", value=default_price)
             with c2:
                 t_qty = st.number_input("交易股數", min_value=1, step=1000, value=1000)
             
@@ -130,14 +152,13 @@ def render_portfolio():
             submitted = st.form_submit_button("送出紀錄", type="primary")
             
             if submitted:
-                t_stock = t_stock_full.split(" ")[0] 
                 with get_db_session()() as session:
                     new_trade = TransactionRecord(
                         stock_code=t_stock,
                         trade_date=t_date,
                         trade_type=t_type.strip(),
                         quantity=t_qty,
-                        price=t_price,
+                        price=t_price, # 最終送出的價格（允許使用者在自動帶入後手動微調）
                         notes=t_notes.strip() if t_notes else ""
                     )
                     session.add(new_trade)
